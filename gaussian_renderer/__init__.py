@@ -15,7 +15,7 @@ from diff_gaussian_rasterization import GaussianRasterizationSettings, GaussianR
 from scene.gaussian_model import GaussianModel
 from utils.sh_utils import eval_sh
 
-def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, scaling_modifier = 1.0, separate_sh = False, override_color = None, use_trained_exp=False):
+def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, scaling_modifier = 1.0, separate_sh = False, override_color = None, use_trained_exp=False, render_semantic=False):
     """
     Render the scene. 
     
@@ -124,5 +124,51 @@ def render(viewpoint_camera, pc : GaussianModel, pipe, bg_color : torch.Tensor, 
         "radii": radii,
         "depth" : depth_image
         }
-    
+
+    if render_semantic and pc.get_semantic.numel() > 0:
+        # The rasterizer only handles 3 channels, so render the logits 3 at a time
+        # (zero-padded to a multiple of 3) with colors_precomp; alpha/geometry are shared with RGB.
+        semantic = pc.get_semantic
+        num_classes = semantic.shape[1]
+        pad = (-num_classes) % 3
+        if pad > 0:
+            semantic = torch.cat((semantic, torch.zeros((semantic.shape[0], pad), dtype=semantic.dtype, device=semantic.device)), dim=1)
+
+        semantic_raster_settings = GaussianRasterizationSettings(
+            image_height=int(viewpoint_camera.image_height),
+            image_width=int(viewpoint_camera.image_width),
+            tanfovx=tanfovx,
+            tanfovy=tanfovy,
+            bg=torch.zeros(3, device="cuda"),
+            scale_modifier=scaling_modifier,
+            viewmatrix=viewpoint_camera.world_view_transform,
+            projmatrix=viewpoint_camera.full_proj_transform,
+            sh_degree=pc.active_sh_degree,
+            campos=viewpoint_camera.camera_center,
+            prefiltered=False,
+            debug=pipe.debug,
+            antialiasing=pipe.antialiasing
+        )
+        semantic_rasterizer = GaussianRasterizer(raster_settings=semantic_raster_settings)
+
+        # Separate means2D so the RGB screenspace_points grads (densification stats) are untouched
+        semantic_means2D = torch.zeros_like(pc.get_xyz, dtype=pc.get_xyz.dtype, requires_grad=True, device="cuda") + 0
+
+        semantic_chunks = []
+        for i in range(0, semantic.shape[1], 3):
+            chunk = semantic[:, i:i+3]
+            chunk_image, _, _ = semantic_rasterizer(
+                means3D = means3D,
+                means2D = semantic_means2D,
+                shs = None,
+                colors_precomp = chunk.contiguous(),
+                opacities = opacity,
+                scales = scales,
+                rotations = rotations,
+                cov3D_precomp = cov3D_precomp)
+            semantic_chunks.append(chunk_image)
+
+        # No clamp / exposure: these are logits and can be negative
+        out["semantic"] = torch.cat(semantic_chunks, dim=0)[:num_classes]
+
     return out

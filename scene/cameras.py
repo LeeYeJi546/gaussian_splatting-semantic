@@ -15,12 +15,14 @@ import numpy as np
 from utils.graphics_utils import getWorld2View2, getProjectionMatrix
 from utils.general_utils import PILtoTorch
 import cv2
+from PIL import Image
 
 class Camera(nn.Module):
     def __init__(self, resolution, colmap_id, R, T, FoVx, FoVy, depth_params, image, invdepthmap,
                  image_name, uid,
                  trans=np.array([0.0, 0.0, 0.0]), scale=1.0, data_device = "cuda",
-                 train_test_exp = False, is_test_dataset = False, is_test_view = False
+                 train_test_exp = False, is_test_dataset = False, is_test_view = False,
+                 semantic_map = None
                  ):
         super(Camera, self).__init__()
 
@@ -76,6 +78,16 @@ class Camera(nn.Module):
             if self.invdepthmap.ndim != 2:
                 self.invdepthmap = self.invdepthmap[..., 0]
             self.invdepthmap = torch.from_numpy(self.invdepthmap[None]).to(self.data_device)
+
+        self.semantic_gt = None
+        if semantic_map is not None:
+            # NEAREST only: bilinear would blend class indices into meaningless values
+            semantic_resized = semantic_map.resize(resolution, Image.NEAREST)
+            semantic_np = np.array(semantic_resized)
+            assert semantic_np.ndim == 2, f"semantic map must be single channel, got shape {semantic_np.shape}"
+            self.semantic_gt = torch.from_numpy(semantic_np).long().to(self.data_device)
+            assert self.semantic_gt.shape == self.original_image.shape[1:], \
+                f"semantic {tuple(self.semantic_gt.shape)} != image {tuple(self.original_image.shape[1:])}"
 
         self.zfar = 100.0
         self.znear = 0.01
