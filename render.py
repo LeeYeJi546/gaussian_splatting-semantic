@@ -17,6 +17,7 @@ from os import makedirs
 from gaussian_renderer import render
 import torchvision
 from PIL import Image
+from utils.semantic_utils import SEMANTIC_PALETTE as SEMANTIC_PALETTE_NP
 from utils.general_utils import safe_state
 from argparse import ArgumentParser
 from arguments import ModelParams, PipelineParams, get_combined_args
@@ -27,13 +28,7 @@ try:
 except:
     SPARSE_ADAM_AVAILABLE = False
 
-# Fixed 19-class palette (Cityscapes train-id colors), RGB 0-255
-SEMANTIC_PALETTE = torch.tensor([
-    [128,  64, 128], [244,  35, 232], [ 70,  70,  70], [102, 102, 156], [190, 153, 153],
-    [153, 153, 153], [250, 170,  30], [220, 220,   0], [107, 142,  35], [152, 251, 152],
-    [ 70, 130, 180], [220,  20,  60], [255,   0,   0], [  0,   0, 142], [  0,   0,  70],
-    [  0,  60, 100], [  0,  80, 100], [  0,   0, 230], [119,  11,  32],
-], dtype=torch.uint8)
+SEMANTIC_PALETTE = torch.from_numpy(SEMANTIC_PALETTE_NP)
 
 def colorize_semantic(label_map):
     """(H, W) integer class map -> (3, H, W) float RGB in [0, 1]"""
